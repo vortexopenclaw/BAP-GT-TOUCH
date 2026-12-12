@@ -3,6 +3,7 @@
 #include "esp_log.h"
 #include "esp_timer.h"
 #include "esp_netif.h"
+#include "esp_tls_errors.h"
 #include "lwip/opt.h"
 
 static const char *TAG = "net_http";
@@ -30,6 +31,22 @@ static bool has_global_ipv6(void)
     return false;
 }
 
+// ESP_ERR_HTTP_CONNECT covers DNS, TCP and the TLS handshake, so the esp-tls
+// error tells them apart. Only DNS and TCP failures are retried, before any
+// certificate is checked or the request is sent. CONNECTION_TIMEOUT also covers
+// a handshake that got no reply in time, as on a broken IPv6 path. A rejected
+// certificate or any other handshake error is never retried.
+static bool net_http_should_retry_ipv4(esp_err_t err, esp_err_t tls_err, int tls_code, int tls_flags)
+{
+    if (err != ESP_ERR_HTTP_CONNECT || tls_code != 0 || tls_flags != 0) {
+        return false;
+    }
+    return tls_err == ESP_ERR_ESP_TLS_CANNOT_RESOLVE_HOSTNAME ||
+           tls_err == ESP_ERR_ESP_TLS_CANNOT_CREATE_SOCKET ||
+           tls_err == ESP_ERR_ESP_TLS_FAILED_CONNECT_TO_HOST ||
+           tls_err == ESP_ERR_ESP_TLS_CONNECTION_TIMEOUT;
+}
+
 esp_err_t net_http_perform(esp_http_client_config_t *config, int *status_code)
 {
     esp_http_client_addr_type_t families[2] = {HTTP_ADDR_TYPE_UNSPEC, HTTP_ADDR_TYPE_UNSPEC};
@@ -50,10 +67,12 @@ esp_err_t net_http_perform(esp_http_client_config_t *config, int *status_code)
         }
         err = esp_http_client_perform(client);
         *status_code = esp_http_client_get_status_code(client);
+        int tls_code = 0;
+        int tls_flags = 0;
+        esp_err_t tls_err = esp_http_client_get_and_clear_last_tls_error(client, &tls_code, &tls_flags);
         esp_http_client_cleanup(client);
 
-        // Only a failure to connect is retried, so a request is never sent twice.
-        if (err != ESP_ERR_HTTP_CONNECT || i + 1 == count) {
+        if (i + 1 == count || !net_http_should_retry_ipv4(err, tls_err, tls_code, tls_flags)) {
             break;
         }
         ESP_LOGW(TAG, "IPv6 connection to %s failed, trying IPv4", config->host ? config->host : config->url);

@@ -7,7 +7,7 @@
  * Perform an HTTP request, preferring IPv6 when the display has a global IPv6
  * address. If the IPv6 connection fails (no AAAA record, no route, refused or
  * timed out before connecting), the request is retried once over IPv4 and
- * IPv6 is skipped for five minutes.
+ * IPv6 is skipped for five minutes. TLS and certificate errors are not retried.
  * Without a global IPv6 address this is a single request with the default
  * address order. The config's addr_type is overwritten.
  *
