@@ -15,7 +15,12 @@ import tempfile
 import zipfile
 
 ROOT = Path(__file__).resolve().parents[1]
-FINGERPRINT = "349dfa4058c5e263123b398ae795573c4e1313c83fe68f93556cd5e8031b3c7d"
+FINGERPRINTS = {
+    "349dfa4058c5e263123b398ae795573c4e1313c83fe68f93556cd5e8031b3c7d",  # GTS Root R4
+    "96bcec06264976f37460779acf28c5a7cfe8a3c0aae11a8ffcee05c0bddf08c6",  # ISRG Root X1
+    "69729b8e15a86efc177a57afb7171dfc64add28c2fca8cf1507e34453ccb1470",  # ISRG Root X2
+}
+CERT_RE = r"-----BEGIN CERTIFICATE-----.*?-----END CERTIFICATE-----\n"
 
 
 def run(*args, **kwargs):
@@ -29,8 +34,11 @@ def main():
     args = parser.parse_args()
     header = (ROOT / "main/price_root_ca.h").read_text()
     pem = "".join(ast.literal_eval(x) for x in re.findall(r'"[^"\n]*"', header))
-    assert hashlib.sha256(ssl.PEM_cert_to_DER_cert(pem)).hexdigest() == FINGERPRINT
-    assert pem in (ROOT / "certificates/cacert-2026-10-20.pem").read_text()
+    anchors = re.findall(CERT_RE, pem, re.S)
+    assert "".join(anchors) == pem
+    assert {hashlib.sha256(ssl.PEM_cert_to_DER_cert(c)).hexdigest() for c in anchors} == FINGERPRINTS
+    snapshot = (ROOT / "certificates/cacert-2026-10-20.pem").read_text()
+    assert all(c in snapshot for c in anchors)
     source = (ROOT / "main/price.c").read_text()
     assert ".cert_pem = price_root_ca," in source
     assert "crt_bundle_attach" not in source
@@ -84,17 +92,25 @@ typedef int esp_err_t;
                 assert flag_match and int(flag_match.group(1), 16) & 8, (label, result.stdout)
             print("PASS", label, result.stdout.strip(), flush=True)
 
-        for host in ("api.coingecko.com", "api.coinbase.com"):
-            chain = ROOT / "certificates/test" / (host + "-full.pem")
-            verify("compact", chain, host, work / "x509_crt_bundle", 2, host + " old full chain")
-            verify("parsed", chain, host, "production", 0, host + " fixed full chain")
-            verify("parsed", chain, "wrong.example", "production", 2, host + " wrong hostname")
-            certs = re.findall(r"-----BEGIN CERTIFICATE-----.*?-----END CERTIFICATE-----\n",
-                               chain.read_text(), re.S)
-            shortened = work / "shortened.pem"
-            shortened.write_text("".join(certs[:2]))
-            verify("compact", shortened, host, work / "x509_crt_bundle", 0, host + " old shortened chain")
-            verify("parsed", shortened, host, "production", 0, host + " fixed shortened chain")
+        # Coinbase serves a GTS chain with the redundant GlobalSign cross-sign.
+        host = "api.coinbase.com"
+        chain = ROOT / "certificates/test" / (host + "-full.pem")
+        verify("compact", chain, host, work / "x509_crt_bundle", 2, host + " old full chain")
+        verify("parsed", chain, host, "production", 0, host + " fixed full chain")
+        verify("parsed", chain, "wrong.example", "production", 2, host + " wrong hostname")
+        certs = re.findall(CERT_RE, chain.read_text(), re.S)
+        shortened = work / "shortened.pem"
+        shortened.write_text("".join(certs[:2]))
+        verify("compact", shortened, host, work / "x509_crt_bundle", 0, host + " old shortened chain")
+        verify("parsed", shortened, host, "production", 0, host + " fixed shortened chain")
+        # CoinGecko moved from GTS to Let's Encrypt (ISRG).
+        host = "api.coingecko.com"
+        chain = ROOT / "certificates/test" / (host + "-full.pem")
+        gts_only = work / "gts-only.pem"
+        gts_only.write_text(anchors[0])
+        verify("parsed", chain, host, gts_only, 2, host + " GTS-only trust rejects ISRG chain")
+        verify("parsed", chain, host, "production", 0, host + " full chain")
+        verify("parsed", chain, "wrong.example", "production", 2, host + " wrong hostname")
         # Same production trust bytes against each historical incident chain.
         # Require NOT_TRUSTED explicitly, so expiry alone cannot pass these tests.
         with zipfile.ZipFile(ROOT / "certificates/test/emudhra-chains-2026-10-20.zip") as archive:
@@ -107,17 +123,23 @@ typedef int esp_err_t;
         run(args.openssl, "req", "-x509", "-newkey", "rsa:2048", "-nodes", "-days", "1",
             "-subj", "/CN=api.coingecko.com", "-keyout", work / "key.pem", "-out", work / "self.pem",
             stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
-        chain = ROOT / "certificates/test/api.coingecko.com-full.pem"
+        chain = ROOT / "certificates/test/api.coinbase.com-full.pem"
         verify("parsed", work / "self.pem", "api.coingecko.com", "production", 2, "self signed")
-        verify("parsed", chain, "api.coingecko.com", work / "self.pem", 2, "missing approved trust")
+        verify("parsed", chain, "api.coinbase.com", work / "self.pem", 2, "missing approved trust")
         run(args.openssl, "req", "-x509", "-newkey", "rsa:2048", "-nodes", "-days", "1",
             "-subj", "/C=US/O=Google Trust Services LLC/CN=GTS Root R4",
             "-keyout", work / "impostor-key.pem", "-out", work / "impostor.pem",
             stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
-        verify("parsed", chain, "api.coingecko.com", work / "impostor.pem", 2,
+        verify("parsed", chain, "api.coinbase.com", work / "impostor.pem", 2,
                "same subject different key cannot anchor")
+        run(args.openssl, "req", "-x509", "-newkey", "rsa:2048", "-nodes", "-days", "1",
+            "-subj", "/C=US/O=Internet Security Research Group/CN=ISRG Root X1",
+            "-keyout", work / "impostor-isrg-key.pem", "-out", work / "impostor-isrg.pem",
+            stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        verify("parsed", ROOT / "certificates/test/api.coingecko.com-full.pem", "api.coingecko.com",
+               work / "impostor-isrg.pem", 2, "same ISRG subject different key cannot anchor")
         (work / "corrupt.pem").write_text("not a certificate\n")
-        verify("parsed", chain, "api.coingecko.com", work / "corrupt.pem", 69, "corrupt trust fails closed")
+        verify("parsed", chain, "api.coinbase.com", work / "corrupt.pem", 69, "corrupt trust fails closed")
         print(f"{checks} SDK price trust expectations passed")
 
 
