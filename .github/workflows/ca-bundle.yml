@@ -25,6 +25,8 @@ jobs:
           "$RUNNER_TEMP/display-schedule"
           cc -std=c11 -Wall -Wextra -Werror -I main tests/test_display_button_visibility.c main/display_button_visibility.c -o "$RUNNER_TEMP/display-button"
           "$RUNNER_TEMP/display-button"
+          cc -std=c11 -Wall -Wextra -Werror -I main -I tests/esp_stubs tests/test_net_http_retry.c main/net_http.c -o "$RUNNER_TEMP/net-http-retry"
+          "$RUNNER_TEMP/net-http-retry"
           bash tests/test_settings_ui_contract.sh
       - name: Verify price-provider chains and build firmware with the release SDK
         uses: espressif/esp-idf-ci-action@v1
