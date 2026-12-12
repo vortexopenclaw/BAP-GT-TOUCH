@@ -59,7 +59,7 @@ class NetworkDataContractTests(unittest.TestCase):
     def test_mempool_uses_shared_https_transport(self) -> None:
         fetch = function_body(source("mempool.c"), "mempool_fetch_once")
         self.assertIn("wifi_https_acquire(30000)", fetch)
-        self.assertGreaterEqual(fetch.count("wifi_https_release()"), 2)
+        self.assertLess(fetch.index("net_http_perform("), fetch.index("wifi_https_release()"))
 
 
 if __name__ == "__main__":

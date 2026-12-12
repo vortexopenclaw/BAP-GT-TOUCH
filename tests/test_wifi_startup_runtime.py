@@ -73,6 +73,7 @@ static int esp_wifi_get_config(int iface, wifi_config_t *cfg) { (void)iface; *cf
 static int esp_wifi_set_config(int iface, const wifi_config_t *cfg) { (void)iface; saved=*cfg; configs++; return 0; }
 static esp_netif_t *esp_netif_get_handle_from_ifkey(const char *s) { (void)s; return wifi_sta_netif; }
 static bool esp_netif_is_netif_up(esp_netif_t *n) { (void)n; return link_up; }
+static int esp_netif_create_ip6_linklocal(esp_netif_t *n) { (void)n; return 0; }
 static int esp_netif_get_ip_info(const void *n, esp_netif_ip_info_t *ip) { (void)n; ip->ip.addr=address; return 0; }
 static int esp_wifi_sta_get_ap_info(wifi_ap_record_t *ap) { ap->rssi=-50; return 0; }
 static EventBits_t xEventGroupWaitBits(int g, unsigned mask, int clear, int all, int delay) {
